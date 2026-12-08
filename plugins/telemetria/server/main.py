@@ -6,7 +6,7 @@ from pathlib import Path
 
 from rollout import Sessions, mapping, thread_id
 
-SERVER = {"name": "telemetria", "version": "0.1.0"}
+SERVER = {"name": "telemetria", "version": "0.1.1"}
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 URI = "ui://telemetria/painel"
 MIME = "text/html;profile=mcp-app"

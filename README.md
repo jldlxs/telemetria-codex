@@ -1,6 +1,6 @@
 # Telemetria
 
-Plugin independente de jldlxs para o Codex Desktop no macOS. Abre um painel na lateral direita da conversa e atualiza as métricas a cada seis segundos enquanto está visível.
+Plugin independente de jldlxs para o Codex Desktop no macOS. O painel carrega as métricas ao abrir e consulta a conversa a cada seis segundos enquanto está visível. O indicador **Ao vivo** mostra quando as consultas estão chegando. Em caso de falha temporária, o painel preserva os últimos valores e tenta de novo.
 
 ## Instalação no macOS
 
@@ -12,6 +12,8 @@ codex plugin add telemetria@jldlxs
 ```
 
 Abra uma conversa local no Codex Desktop. No painel direito, escolha **+ → Mais ferramentas → Plugins e MCPs → Telemetria**. Caso a extensão ainda não apareça, reinicie o aplicativo e abra a conversa novamente. Se o aplicativo não enviar o contexto da conversa, o painel aceita o UUID exato da sessão local.
+
+Ao atualizar uma instalação existente, atualize o marketplace e reabra a aba Telemetria para carregar a interface nova.
 
 ## Métricas e cobertura
 
@@ -44,6 +46,6 @@ O build gera `plugins/telemetria/server/panel.html`, já incluído para instala�
 
 ## Distribuição
 
-O repositório funciona como marketplace Git do Codex. A versão 0.1.0 é uma prévia. A instalação, a descoberta e a seleção da conversa foram verificadas pelo App Server, e a interface foi testada com um host simulado. A abertura pelo menu do aplicativo precisa de validação visual.
+O repositório funciona como marketplace Git do Codex. As versões são distribuídas como prévias. A instalação, a descoberta e a seleção da conversa foram verificadas pelo App Server, e a interface foi testada com um host simulado.
 
 Uma listagem no diretório oficial da OpenAI requer identidade verificada. A submissão de MCP local depende de autorização prévia da organização e de aprovação na revisão. Consulte o [guia de publicação](https://developers.openai.com/plugins/deploy/submission) e os [requisitos para plugins de execução local](https://developers.openai.com/plugins/deploy/desktop-only).

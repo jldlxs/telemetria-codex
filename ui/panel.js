@@ -1,11 +1,13 @@
 import { App } from "@modelcontextprotocol/ext-apps";
 
-const app = new App({ name: "Telemetria", version: "0.1.0" });
+const app = new App({ name: "Telemetria", version: "0.1.1" });
 const el = (id) => document.getElementById(id);
 const integer = new Intl.NumberFormat("pt-BR");
 const percent = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
 const clock = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" });
 const shortClock = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit" });
+const refreshClock = new Intl.DateTimeFormat("pt-BR", { timeStyle: "medium" });
+const REFRESH_INTERVAL_MS = 6000;
 const states = {
   missing_context: "O Codex não informou o ID desta conversa. Informe o UUID para carregar as métricas.",
   invalid_context: "O ID informado difere do contexto da conversa ou tem formato inválido.",
@@ -13,7 +15,12 @@ const states = {
   too_large: "O registro excede o limite de leitura de 128 MiB desta versão.",
 };
 let selected;
+let ready = false;
 let busy = false;
+let timer;
+let needsSelection = false;
+let hasPolledMetrics = false;
+let lastReadAt;
 
 function duration(ms) {
   if (!Number.isFinite(ms)) return "—";
@@ -97,23 +104,43 @@ function renderTurns(turns) {
   }
 }
 
+function setText(id, text) {
+  const node = el(id);
+  if (node.textContent !== text) node.textContent = text;
+}
+
+function indicator(state, label) {
+  const node = el("live");
+  node.dataset.state = state;
+  node.title = lastReadAt ? `Última leitura às ${refreshClock.format(lastReadAt)}` : label;
+  setText("live-label", label);
+}
+
+function retry() {
+  indicator("retry", "Reconectando");
+  setText("status", "Falha na atualização. O painel tentará de novo automaticamente.");
+}
+
 function render(result) {
   const data = result?._meta?.telemetry;
   if (!data) {
-    el("status").textContent = "O Codex não retornou os dados do painel.";
-    return;
+    retry();
+    return false;
   }
   if (data.threadId) selected = data.threadId;
+  needsSelection = data.status === "missing_context" || data.status === "invalid_context";
+  el("select").hidden = !needsSelection;
   if (data.status !== "ok") {
     el("metrics").hidden = true;
-    el("subtitle").textContent = "Conversa local";
-    el("status").textContent = states[data.status] || "Métricas indisponíveis.";
-    el("select").hidden = !["missing_context", "invalid_context"].includes(data.status);
-    return;
+    setText("subtitle", "Conversa local");
+    setText("status", states[data.status] || "Métricas indisponíveis.");
+    indicator("waiting", data.status === "not_found" ? "Aguardando sessão" : "Indisponível");
+    return false;
   }
-  el("select").hidden = true;
   el("metrics").hidden = false;
-  el("subtitle").textContent = data.model || "Conversa local";
+  lastReadAt = new Date();
+  indicator("live", "Ao vivo");
+  setText("subtitle", data.model || "Conversa local");
   const input = data.tokens?.input_tokens;
   const cached = data.tokens?.cached_input_tokens;
   for (const [id, value] of Object.entries({
@@ -130,8 +157,11 @@ function render(result) {
     ? `${data.timedTurns} de ${data.finishedTurns} turnos com duração registrada.` : "Sem turnos encerrados no registro.";
   renderTurns(data.turns);
   renderLimits(data.limits);
-  const status = data.active ? "Turno sem encerramento registrado" : "Atualização automática";
-  el("status").textContent = data.partial ? `${status} · leitura parcial` : status;
+  const notices = [];
+  if (data.active) notices.push("Turno sem encerramento registrado");
+  if (data.partial) notices.push("Leitura parcial do registro");
+  setText("status", notices.join(" · "));
+  return true;
 }
 
 function theme(context) {
@@ -140,44 +170,67 @@ function theme(context) {
   }
 }
 
-async function refresh() {
-  if (busy) return;
-  busy = true;
-  el("refresh").disabled = true;
-  try {
-    render(await app.callServerTool({
-      name: "telemetria",
-      arguments: selected ? { threadId: selected } : {},
-    }, { timeout: 10000 }));
-  } catch {
-    el("status").textContent = "Falha ao consultar as métricas. Use Atualizar para tentar novamente.";
-  } finally {
-    busy = false;
-    el("refresh").disabled = false;
+function scheduleRefresh() {
+  window.clearTimeout(timer);
+  if (ready && !document.hidden && !needsSelection) {
+    timer = window.setTimeout(refresh, REFRESH_INTERVAL_MS);
   }
 }
 
-el("refresh").addEventListener("click", refresh);
+async function refresh() {
+  if (!ready || busy || document.hidden || needsSelection) return;
+  const requestedThread = selected;
+  busy = true;
+  try {
+    const result = await app.callServerTool({
+      name: "telemetria",
+      arguments: requestedThread ? { threadId: requestedThread } : {},
+    }, { timeout: 10000 });
+    const resultThread = result?._meta?.telemetry?.threadId;
+    if (ready && (selected === requestedThread || selected === resultThread)) {
+      hasPolledMetrics = render(result) || hasPolledMetrics;
+    }
+  } catch {
+    if (ready && selected === requestedThread) retry();
+  } finally {
+    busy = false;
+    scheduleRefresh();
+  }
+}
+
+function visibilityChanged() {
+  window.clearTimeout(timer);
+  if (!document.hidden) void refresh();
+}
+
 el("select").addEventListener("submit", (event) => {
   event.preventDefault();
-  if (busy) return;
+  if (!ready || busy) return;
   selected = el("thread-id").value.trim();
+  needsSelection = false;
+  el("select").hidden = true;
+  indicator("waiting", "Consultando");
   void refresh();
 });
-app.ontoolresult = render;
+app.ontoolresult = (result) => {
+  if (!hasPolledMetrics) {
+    render(result);
+    if (!busy) scheduleRefresh();
+  }
+};
 app.onhostcontextchanged = theme;
+app.onteardown = async () => {
+  ready = false;
+  window.clearTimeout(timer);
+  document.removeEventListener("visibilitychange", visibilityChanged);
+  return {};
+};
 app.connect().then(() => {
+  ready = true;
   theme(app.getHostContext());
-  el("refresh").disabled = false;
-  const timer = window.setInterval(() => {
-    if (!document.hidden && (selected || el("metrics").hidden)) {
-      if (el("select").hidden) void refresh();
-    }
-  }, 6000);
-  app.onteardown = async () => {
-    window.clearInterval(timer);
-    return {};
-  };
+  document.addEventListener("visibilitychange", visibilityChanged);
+  void refresh();
 }).catch(() => {
-  el("status").textContent = "Não foi possível conectar o painel ao Codex.";
+  indicator("waiting", "Desconectado");
+  setText("status", "Não foi possível conectar o painel ao Codex. Reabra a aba para tentar novamente.");
 });
