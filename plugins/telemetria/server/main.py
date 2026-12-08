@@ -4,9 +4,9 @@ import json
 import sys
 from pathlib import Path
 
-from rollout import Sessions, mapping, thread_id
+from rollout import Sessions, mapping, nonnegative_integer, thread_id
 
-SERVER = {"name": "telemetria", "version": "0.1.2"}
+SERVER = {"name": "telemetria", "version": "0.2.0"}
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 URI = "ui://telemetria/painel"
 MIME = "text/html;profile=mcp-app"
@@ -19,7 +19,10 @@ TOOL = {
     "description": "Abre ou atualiza as métricas locais da conversa no painel Telemetria.",
     "inputSchema": {
         "type": "object",
-        "properties": {"threadId": {"type": "string", "description": "UUID da conversa local"}},
+        "properties": {
+            "threadId": {"type": "string", "description": "UUID da conversa local"},
+            "turnOffset": {"type": "integer", "minimum": 0, "description": "Posição no histórico de turnos"},
+        },
         "additionalProperties": False,
     },
     "annotations": {"readOnlyHint": True, "openWorldHint": False},
@@ -55,7 +58,8 @@ def selection(params):
 
 def call_tool(params):
     tid, error = selection(params)
-    data = {"status": error} if error else SESSIONS.read(tid)
+    offset = nonnegative_integer(mapping(params.get("arguments")).get("turnOffset")) or 0
+    data = {"status": error} if error else SESSIONS.read(tid, offset)
     # MCP result metadata is reserved for the panel, leaving a generic model-visible message.
     return {
         "content": [{"type": "text", "text": "Métricas disponíveis no painel Telemetria."}],

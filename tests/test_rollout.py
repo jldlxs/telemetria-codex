@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -11,6 +12,8 @@ from rollout import Sessions
 THREAD = "11111111-1111-4111-8111-111111111111"
 OTHER = "22222222-2222-4222-8222-222222222222"
 TURN = "33333333-3333-4333-8333-333333333333"
+AGENT = "44444444-4444-4444-8444-444444444444"
+NESTED_AGENT = "55555555-5555-4555-8555-555555555555"
 
 
 def record(kind, **payload):
@@ -89,3 +92,80 @@ class TestRollout(unittest.TestCase):
         }))
         self.assertEqual((None, "invalid_context"), selection({"arguments": {"threadId": "../../other"}}))
         self.assertEqual((None, "missing_context"), selection({}))
+
+    def test_turn_context_stays_with_its_turn_and_survives_refresh(self):
+        self.append(record("turn_context", turn_id=TURN, model="gpt-6.2-sol", effort="high"))
+        self.append(event("task_started", turn_id=TURN))
+        first = self.sessions.read(THREAD)["history"][0]
+        self.assertEqual("running", first["status"])
+        self.assertEqual(("gpt-6.2-sol", "high"), (first["model"], first["reasoningEffort"]))
+        self.append(event("task_complete", turn_id=TURN, duration_ms=1000))
+        self.append(event("task_started", turn_id=OTHER))
+        self.append(record("turn_context", turn_id=OTHER, model="gpt-6.2-astra",
+                           collaboration_mode={"settings": {"reasoning_effort": "xhigh"}}))
+        poll = self.sessions.read(THREAD)
+        by_model = {row["model"]: row for row in poll["history"]}
+        self.assertEqual("complete", by_model["gpt-6.2-sol"]["status"])
+        self.assertEqual("high", by_model["gpt-6.2-sol"]["reasoningEffort"])
+        self.assertEqual("xhigh", by_model["gpt-6.2-astra"]["reasoningEffort"])
+        self.assertEqual(1000, poll["durationMs"])
+
+    def test_nested_agent_turns_omit_inherited_history_and_preserve_totals(self):
+        self.append(tokens(50) + event("task_complete", turn_id=TURN, duration_ms=1000))
+        first = self.directory / f"rollout-agent-{AGENT}.jsonl"
+        first.write_text(record("session_meta", id=AGENT, parent_thread_id=THREAD,
+                                agent_nickname="Turing", subagent_history_start_ordinal=3)
+                         + event("task_complete", turn_id=TURN, duration_ms=1000)
+                         + event("task_complete", turn_id=THREAD, duration_ms=12345)
+                         + record("turn_context", turn_id=AGENT, model="gpt-6.2-sol", effort="medium")
+                         + tokens(500) + event("task_complete", turn_id=AGENT, duration_ms=2000),
+                         encoding="utf-8")
+        archived = self.root / "archived_sessions"
+        archived.mkdir()
+        nested = archived / f"rollout-nested-{NESTED_AGENT}.jsonl"
+        nested.write_text(record("session_meta", id=NESTED_AGENT,
+                                 source={"subagent": {"thread_spawn": {"parent_thread_id": AGENT}}})
+                          + event("task_complete", turn_id=AGENT, duration_ms=2000)
+                          + record("turn_context", turn_id=NESTED_AGENT, model="gpt-6.2-astra")
+                          + event("task_complete", turn_id=NESTED_AGENT, duration_ms=4000),
+                          encoding="utf-8")
+        with sqlite3.connect(self.root / "state_5.sqlite") as db:
+            db.execute("CREATE TABLE thread_spawn_edges (parent_thread_id, child_thread_id)")
+            db.execute("CREATE TABLE threads (id, rollout_path)")
+            db.executemany("INSERT INTO thread_spawn_edges VALUES (?, ?)",
+                           [(THREAD, AGENT), (AGENT, NESTED_AGENT), (NESTED_AGENT, THREAD)])
+            db.executemany("INSERT INTO threads VALUES (?, ?)",
+                           [(AGENT, str(first)), (NESTED_AGENT, str(nested))])
+        response = self.sessions.read(THREAD)
+        by_agent = {row["agent"]: row for row in response["history"]}
+        self.assertEqual(3, response["turnCount"])
+        self.assertEqual(50, response["tokens"]["input_tokens"])
+        self.assertEqual(1000, response["durationMs"])
+        self.assertEqual("medium", by_agent["Turing"]["reasoningEffort"])
+        nested_label = NESTED_AGENT[-6:]
+        self.assertEqual("gpt-6.2-astra", by_agent[nested_label]["model"])
+        self.assertNotIn("reasoningEffort", by_agent[nested_label])
+
+    def test_unindexed_agent_reference_requires_matching_parent(self):
+        file = self.directory / f"rollout-agent-{AGENT}.jsonl"
+        file.write_text(record("session_meta", id=AGENT, parent_thread_id=OTHER)
+                        + event("task_complete", turn_id=AGENT, duration_ms=500), encoding="utf-8")
+        self.append(event("item_completed", turn_id=TURN,
+                          item={"type": "SubAgentActivity", "agent_thread_id": AGENT}))
+        self.assertEqual([], self.sessions.read(THREAD)["history"])
+        file.write_text(record("session_meta", id=AGENT, parent_thread_id=THREAD)
+                        + event("task_complete", turn_id=AGENT, duration_ms=500), encoding="utf-8")
+        self.assertEqual(1, self.sessions.read(THREAD)["turnCount"])
+
+    def test_turn_pages_cover_history_without_overlaps(self):
+        for index in range(11):
+            turn_id = f"{index:08x}-0000-4000-8000-000000000000"
+            self.append(event("task_complete", turn_id=turn_id, duration_ms=index))
+        page_one = self.sessions.read(THREAD)
+        page_two = self.sessions.read(THREAD, turn_offset=8)
+        self.assertEqual(11, page_one["turnCount"])
+        self.assertEqual(8, len(page_one["history"]))
+        self.assertEqual(3, len(page_two["history"]))
+        self.assertEqual(8, self.sessions.read(THREAD, turn_offset=10_000)["turnOffset"])
+        durations = [row["durationMs"] for page in (page_one, page_two) for row in page["history"]]
+        self.assertEqual(list(range(11)), sorted(durations))

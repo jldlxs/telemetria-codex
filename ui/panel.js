@@ -1,13 +1,20 @@
 import { App } from "@modelcontextprotocol/ext-apps";
 
-const app = new App({ name: "Telemetria", version: "0.1.2" });
+const app = new App({ name: "Telemetria", version: "0.2.0" });
 const el = (id) => document.getElementById(id);
 const integer = new Intl.NumberFormat("pt-BR");
 const percent = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
 const clock = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" });
-const shortClock = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit" });
+const turnClock = new Intl.DateTimeFormat("pt-BR", {
+  day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit",
+});
 const refreshClock = new Intl.DateTimeFormat("pt-BR", { timeStyle: "medium" });
 const REFRESH_INTERVAL_MS = 6000;
+const TURN_PAGE_SIZE = 8;
+const EFFORT_LABELS = {
+  none: "desativado", minimal: "mínimo", low: "baixo", medium: "médio", high: "alto",
+  xhigh: "extra alto", max: "máximo", ultra: "ultra",
+};
 const states = {
   missing_context: "O Codex não informou o ID desta conversa. Informe o UUID para carregar as métricas.",
   invalid_context: "O ID informado difere do contexto da conversa ou tem formato inválido.",
@@ -21,6 +28,7 @@ let timer;
 let needsSelection = false;
 let hasPolledMetrics = false;
 let lastReadAt;
+let turnOffset = 0;
 
 function duration(ms) {
   if (!Number.isFinite(ms)) return "—";
@@ -88,18 +96,35 @@ function renderLimits(limits) {
   }
 }
 
-function renderTurns(turns) {
+function renderTurns(data) {
+  const turns = data.history ?? [...(data.turns ?? [])].reverse();
+  const total = data.turnCount ?? turns.length;
+  turnOffset = data.turnOffset ?? 0;
   const list = el("turns");
   list.replaceChildren();
   el("recent").hidden = !turns.length;
+  el("turn-pages").hidden = total <= TURN_PAGE_SIZE;
+  el("newer-turns").disabled = turnOffset === 0;
+  el("older-turns").disabled = turnOffset + turns.length >= total;
+  setText("turn-page", `${turnOffset + 1}–${turnOffset + turns.length} de ${total}`);
   const max = Math.max(1, ...turns.map(({ durationMs }) => durationMs ?? 0));
-  for (const turn of [...turns].reverse()) {
+  for (const turn of turns) {
     const item = document.createElement("li");
-    const time = date(turn.endedAt, shortClock) || "—";
-    const interruption = turn.status === "interrupted" ? " · interrompido" : "";
-    const label = span("turn-time", time + interruption);
-    label.title = date(turn.endedAt);
-    item.append(label, track(100 * (turn.durationMs ?? 0) / max), span("turn-value", duration(turn.durationMs)));
+    const main = document.createElement("div");
+    main.className = "turn-main";
+    main.append(
+      span("turn-origin", turn.agent ? `Subagente · ${turn.agent}` : "Conversa principal"),
+      span("turn-value", turn.status === "running" ? "Em andamento" : duration(turn.durationMs)),
+    );
+    const stamp = turn.startedAt || turn.endedAt;
+    const status = { interrupted: "Interrompido", failed: "Falhou" }[turn.status];
+    const detail = span("turn-meta", [date(stamp, turnClock), status].filter(Boolean).join(" · "));
+    detail.title = date(stamp);
+    const effort = EFFORT_LABELS[turn.reasoningEffort];
+    const config = span("turn-model",
+      `${turn.model || "Modelo indisponível"} · ${effort ? `Raciocínio ${effort}` : "Raciocínio indisponível"}`);
+    item.append(main, detail, config);
+    if (turn.durationMs != null) item.append(track(100 * turn.durationMs / max));
     list.append(item);
   }
 }
@@ -155,7 +180,7 @@ function render(result) {
   el("first-token").textContent = duration(data.firstTokenMs);
   el("coverage").textContent = data.finishedTurns
     ? `${data.timedTurns} de ${data.finishedTurns} turnos com duração registrada.` : "Sem turnos encerrados no registro.";
-  renderTurns(data.turns);
+  renderTurns(data);
   renderLimits(data.limits);
   const notices = [];
   if (data.active) notices.push("Turno sem encerramento registrado");
@@ -182,9 +207,11 @@ async function refresh() {
   const requestedThread = selected;
   busy = true;
   try {
+    const args = requestedThread ? { threadId: requestedThread } : {};
+    if (turnOffset) args.turnOffset = turnOffset;
     const result = await app.callServerTool({
       name: "telemetria",
-      arguments: requestedThread ? { threadId: requestedThread } : {},
+      arguments: args,
     }, { timeout: 10000 });
     const resultThread = result?._meta?.telemetry?.threadId;
     if (ready && (selected === requestedThread || selected === resultThread)) {
@@ -203,10 +230,20 @@ function visibilityChanged() {
   if (!document.hidden) void refresh();
 }
 
+function changeTurnPage(delta) {
+  if (!ready || busy) return;
+  turnOffset += delta;
+  window.clearTimeout(timer);
+  void refresh();
+}
+
+el("newer-turns").addEventListener("click", () => changeTurnPage(-TURN_PAGE_SIZE));
+el("older-turns").addEventListener("click", () => changeTurnPage(TURN_PAGE_SIZE));
 el("select").addEventListener("submit", (event) => {
   event.preventDefault();
   if (!ready || busy) return;
   selected = el("thread-id").value.trim();
+  turnOffset = 0;
   needsSelection = false;
   el("select").hidden = true;
   indicator("waiting", "Consultando");

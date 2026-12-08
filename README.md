@@ -24,12 +24,15 @@ Ao atualizar uma instalação existente, atualize o marketplace, encerre o aplic
 | Tempo de comandos | União dos intervalos com início e fim registrados para execuções de comandos. Comandos paralelos contam uma vez durante a sobreposição. |
 | Até o primeiro token | Última medição de TTFT registrada. Inclui a espera até o início da resposta. Medir a inferência isolada exige instrumentação adicional. |
 | Limites da conta | Últimas amostras gravadas naquela sessão, com horário de observação e de renovação quando disponíveis. |
+| Modelo e nível de raciocínio por turno | Último contexto registrado daquele turno. Campos ausentes aparecem como indisponíveis. |
 
-O painel lê um arquivo JSONL simples de sessão ativa ou arquivada, vinculado ao UUID nos metadados do arquivo. Esta versão aceita arquivos de até 128 MiB. Os totais correspondem ao arquivo da conversa selecionada. O tempo de comandos representa a duração observada entre início e fim. A cobertura depende dos eventos da versão do Codex que gravou a sessão.
+**Turnos da conversa** reúne os turnos registrados da conversa e de seus subagentes, incluindo subagentes aninhados e turnos em andamento. Os turnos herdados do histórico do agente pai aparecem uma vez. Use **Mais antigos** para consultar as demais páginas.
+
+O painel lê arquivos JSONL simples de sessões ativas ou arquivadas, vinculados aos UUIDs nos metadados. Esta versão aceita arquivos de até 128 MiB. Os totais de tokens e tempo correspondem à conversa selecionada. O tempo de comandos representa a duração observada entre início e fim. A cobertura depende dos eventos gravados pelo Codex e dos vínculos de subagentes disponíveis no índice ou nos registros locais.
 
 ## Dados locais
 
-O processo local usa exclusivamente stdio para comunicar com o Codex e abre os registros em modo de leitura. Consulta arquivos em `~/.codex/sessions` e `~/.codex/archived_sessions` (ou sob `CODEX_HOME`, quando fornecido ao processo). Os dados retornados ao painel se limitam às métricas, ao identificador da sessão e ao modelo.
+O processo local usa exclusivamente stdio para comunicar com o Codex e abre os registros em modo de leitura. Consulta arquivos em `~/.codex/sessions` e `~/.codex/archived_sessions` (ou sob `CODEX_HOME`, quando fornecido ao processo). O índice SQLite local é consultado em modo de leitura para localizar o vínculo e o arquivo de cada subagente. O painel recebe métricas, o identificador da sessão, modelo, nível de raciocínio e identificação curta do subagente.
 
 ## Desenvolvimento
 

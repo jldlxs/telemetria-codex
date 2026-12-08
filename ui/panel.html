@@ -50,10 +50,16 @@
           <div class="wide"><dt>Até o primeiro token <small>Última medição</small></dt><dd id="first-token">—</dd></div>
         </dl>
         <p id="coverage" class="caption"></p>
-        <div id="recent" hidden>
-          <h3>Turnos recentes</h3>
-          <ol id="turns"></ol>
-        </div>
+      </section>
+
+      <section id="recent" aria-labelledby="turns-title" hidden>
+        <h2 id="turns-title">Turnos da conversa</h2>
+        <ol id="turns" class="turns"></ol>
+        <nav id="turn-pages" class="turn-pages" aria-label="Paginação dos turnos" hidden>
+          <button id="newer-turns" type="button">Mais recentes</button>
+          <span id="turn-page" class="caption"></span>
+          <button id="older-turns" type="button">Mais antigos</button>
+        </nav>
       </section>
 
       <section aria-labelledby="limits-title">
