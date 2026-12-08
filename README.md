@@ -1,6 +1,6 @@
 # Telemetria
 
-Plugin independente de jldlxs para o Codex Desktop no macOS. O painel carrega as métricas ao abrir e consulta a conversa a cada seis segundos enquanto está visível. O indicador **Ao vivo** mostra quando as consultas estão chegando. Em caso de falha temporária, o painel preserva os últimos valores e tenta de novo.
+Plugin independente de jldlxs para o Codex Desktop no macOS. O painel consulta o registro a cada 500 ms enquanto está visível e atualiza o cronômetro dos turnos em andamento. A barra em movimento indica atividade. Os tokens sobem quando o Codex grava novos contadores, geralmente ao concluir uma resposta do modelo. Em caso de falha temporária, o painel preserva os últimos valores e tenta de novo.
 
 ## Instalação no macOS
 
@@ -20,15 +20,17 @@ Ao atualizar uma instalação existente, atualize o marketplace, encerre o aplic
 | Métrica | Origem |
 | --- | --- |
 | Entrada, saída, cache e raciocínio | Último contador cumulativo `total_token_usage` registrado no arquivo da sessão. Percentual de cache calculado sobre a entrada. |
-| Duração dos turnos | Soma das durações registradas dos turnos encerrados, incluindo interrupções com duração disponível. |
-| Tempo de comandos | União dos intervalos com início e fim registrados para execuções de comandos. Comandos paralelos contam uma vez durante a sobreposição. |
-| Até o primeiro token | Última medição de TTFT registrada. Inclui a espera até o início da resposta. Medir a inferência isolada exige instrumentação adicional. |
-| Limites da conta | Últimas amostras gravadas naquela sessão, com horário de observação e de renovação quando disponíveis. |
+| Tokens por turno | Contador cumulativo `turn_token_usage` quando disponível. Para registros antigos, usa as diferenças entre contadores da sessão atribuíveis ao turno. |
+| Tempo total | Duração registrada ou calculada entre início e fim. O contador em andamento usa o horário de início. |
+| Inferência estimada | Janela entre o início do turno e a última resposta registrada, descontando os intervalos observados de ferramentas. Pode incluir preparação, fila, rede ou outras esperas. |
+| Ferramentas locais | União dos intervalos gravados de comandos, alterações de arquivos e chamadas MCP marcadas como locais. Intervalos paralelos contam uma vez. |
+| Até o primeiro token | Última medição de TTFT registrada. |
+| Limites da conta | Últimas amostras da sessão e, quando há amostras comparáveis com o mesmo horário de renovação, variação observada do limite compartilhado em pontos percentuais. |
 | Modelo e nível de raciocínio por turno | Último contexto registrado daquele turno. Campos ausentes aparecem como indisponíveis. |
 
-**Turnos da conversa** reúne os turnos registrados da conversa e de seus subagentes, incluindo subagentes aninhados e turnos em andamento. Os turnos herdados do histórico do agente pai aparecem uma vez. Use **Mais antigos** para consultar as demais páginas.
+**Turnos da conversa** exibe cada turno de subagente dentro do turno que o acionou. Quando o registro não permite determinar o vínculo, o turno fica visível com a indicação de vínculo indisponível. Os turnos herdados do histórico do agente pai aparecem uma vez. Use **Mais antigos** para consultar as demais páginas.
 
-O painel lê arquivos JSONL simples de sessões ativas ou arquivadas, vinculados aos UUIDs nos metadados. Esta versão aceita arquivos de até 128 MiB. Os totais de tokens e tempo correspondem à conversa selecionada. O tempo de comandos representa a duração observada entre início e fim. A cobertura depende dos eventos gravados pelo Codex e dos vínculos de subagentes disponíveis no índice ou nos registros locais.
+O painel lê arquivos JSONL simples de sessões ativas ou arquivadas, vinculados aos UUIDs nos metadados. Quando o Codex divide a conversa em segmentos, o painel segue os vínculos do histórico e respeita o ponto de corte do segmento anterior. Esta versão aceita arquivos de até 128 MiB. Os totais de tokens e tempo correspondem à conversa selecionada, e cada subagente tem suas próprias métricas no histórico. A cobertura depende dos eventos gravados pelo Codex e dos vínculos de subagentes disponíveis no índice ou nos registros locais.
 
 ## Dados locais
 

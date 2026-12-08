@@ -3,6 +3,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugins" / "telemetria" / "server"))
@@ -16,8 +17,8 @@ AGENT = "44444444-4444-4444-8444-444444444444"
 NESTED_AGENT = "55555555-5555-4555-8555-555555555555"
 
 
-def record(kind, **payload):
-    return json.dumps({"timestamp": "2026-12-08T13:10:00Z", "type": kind, "payload": payload}) + "\n"
+def record(kind, at="2026-12-08T13:10:00Z", **payload):
+    return json.dumps({"timestamp": at, "type": kind, "payload": payload}) + "\n"
 
 
 def event(event_type, **payload):
@@ -169,3 +170,97 @@ class TestRollout(unittest.TestCase):
         self.assertEqual(8, self.sessions.read(THREAD, turn_offset=10_000)["turnOffset"])
         durations = [row["durationMs"] for page in (page_one, page_two) for row in page["history"]]
         self.assertEqual(list(range(11)), sorted(durations))
+
+    def test_same_subagent_is_grouped_under_each_triggering_turn(self):
+        self.append(event("task_complete", turn_id=TURN, duration_ms=1000))
+        self.append(event("task_complete", at="2026-12-08T13:12:00Z", turn_id=OTHER, duration_ms=1200))
+        third_turn = "66666666-6666-4666-8666-666666666666"
+        child = self.directory / f"rollout-agent-{AGENT}.jsonl"
+        child.write_text(record("session_meta", id=AGENT, parent_thread_id=THREAD, agent_nickname="Turing")
+                         + event("task_started", turn_id=AGENT, turn_attribution={"parent_turn_id": TURN})
+                         + event("task_complete", turn_id=AGENT, duration_ms=200)
+                         + event("task_started", turn_id=third_turn, turn_attribution={"parent_turn_id": OTHER})
+                         + event("task_complete", turn_id=third_turn, duration_ms=300),
+                         encoding="utf-8")
+        self.append(event("item_completed", turn_id=OTHER,
+                          item={"type": "SubAgentActivity", "agent_thread_id": AGENT}))
+        response = self.sessions.read(THREAD)
+        self.assertEqual(2, response["turnCount"])
+        history = response["history"]
+        self.assertEqual([1200, 1000], [row["durationMs"] for row in history])
+        self.assertEqual([[300], [200]], [[child["durationMs"] for child in row["children"]] for row in history])
+        self.assertEqual(["Turing", "Turing"], [row["children"][0]["agent"] for row in history])
+
+    def test_completion_activity_groups_legacy_subagent_turn(self):
+        self.append(event("task_complete", turn_id=TURN, duration_ms=1000))
+        child = self.directory / f"rollout-agent-{AGENT}.jsonl"
+        child.write_text(record("session_meta", id=AGENT, parent_thread_id=THREAD)
+                         + event("task_complete", turn_id=AGENT, duration_ms=500), encoding="utf-8")
+        self.append(event("item_completed", turn_id=TURN, item={
+            "type": "SubAgentActivity", "kind": "completed",
+            "id": f"subagent-completed-{AGENT}", "agent_thread_id": AGENT,
+        }))
+        self.assertEqual(500, self.sessions.read(THREAD)["history"][0]["children"][0]["durationMs"])
+
+    def test_turn_token_snapshots_and_legacy_deltas(self):
+        self.append(tokens(100) + event("task_started", turn_id=TURN) + tokens(100) + tokens(130))
+        self.assertEqual(30, self.sessions.read(THREAD)["history"][0]["tokens"]["input_tokens"])
+        self.append(event("task_complete", turn_id=TURN, duration_ms=2000))
+        self.append(event("task_started", turn_id=OTHER))
+        counted = {"input_tokens": 40, "output_tokens": 10, "cached_input_tokens": 20}
+        for _ in range(2):
+            self.append(record("token_usage_record", thread_id=THREAD, turn_id=OTHER, turn_token_usage=counted))
+        self.append(tokens(200))
+        updated = self.sessions.read(THREAD)
+        active = next(row for row in updated["history"] if row["status"] == "running")
+        self.assertEqual(50, active["tokens"]["total_tokens"])
+        self.assertEqual(20, active["tokens"]["cached_input_tokens"])
+
+    def test_timings_separate_elapsed_local_tools_and_model_estimate(self):
+        self.append(event("task_started", turn_id=TURN, at="2026-12-08T13:10:00Z"))
+        start = int(datetime.fromisoformat("2026-12-08T13:10:00+00:00").timestamp() * 1000)
+        for kind, environment, begin, end in [
+            ("CommandExecution", None, 100, 500),
+            ("McpToolCall", "local", 400, 700),
+            ("McpToolCall", "remote", 800, 900),
+        ]:
+            self.append(event("item_completed", turn_id=TURN, started_at_ms=start + begin,
+                              completed_at_ms=start + end, item={"type": kind, "environmentId": environment}))
+        self.append(record("token_usage_record", at="2026-12-08T13:10:01Z", turn_id=TURN))
+        self.append(event("task_complete", at="2026-12-08T13:10:02Z", turn_id=TURN, duration_ms=2000))
+        report = self.sessions.read(THREAD)
+        for scope in (report, report["history"][0]):
+            self.assertEqual(2000, scope["durationMs"])
+            self.assertEqual(600, scope["toolsMs"])
+            self.assertEqual(300, scope["inferenceEstimateMs"])
+
+    def test_quota_delta_requires_samples_with_same_reset(self):
+        for at, percent, reset in [("00", 10, 10000), ("01", 13, 10000)]:
+            self.append(event("token_count", at=f"2026-12-08T13:10:{at}Z", rate_limits={
+                "limit_id": "codex", "primary": {"window_minutes": 300, "used_percent": percent, "resets_at": reset},
+            }))
+        self.assertEqual(3, self.sessions.read(THREAD)["limits"][0]["accountDeltaPoints"])
+        self.append(event("token_count", at="2026-12-08T13:10:02Z", rate_limits={
+            "limit_id": "codex", "primary": {"window_minutes": 300, "used_percent": 1, "resets_at": 20000},
+        }))
+        self.assertIsNone(self.sessions.read(THREAD)["limits"][0]["accountDeltaPoints"])
+
+    def test_archived_prefix_and_indexed_continuation_form_one_history(self):
+        previous = self.path
+        kept = previous.read_text() + event("task_complete", turn_id=TURN, duration_ms=1000)
+        previous.write_text(kept + event("turn_aborted", turn_id=AGENT, duration_ms=9999), encoding="utf-8")
+        current = self.directory / f"rollout-continuation-{THREAD}_{NESTED_AGENT}.jsonl"
+        header = json.loads(record("session_meta", id=THREAD, history_base={
+            "thread_id": THREAD, "end_ordinal_exclusive": 2, "end_byte_offset": len(kept.encode("utf-8")),
+        }))
+        header["ordinal"] = 2
+        current.write_text(json.dumps(header) + "\n"
+                           + event("task_complete", turn_id=OTHER, duration_ms=2000), encoding="utf-8")
+        with sqlite3.connect(self.root / "state_5.sqlite") as db:
+            db.execute("CREATE TABLE thread_spawn_edges (parent_thread_id, child_thread_id)")
+            db.execute("CREATE TABLE threads (id, rollout_path)")
+            db.execute("INSERT INTO threads VALUES (?, ?)", (THREAD, str(current)))
+        report = self.sessions.read(THREAD)
+        self.assertEqual(2, report["turnCount"])
+        self.assertEqual(3000, report["durationMs"])
+        self.assertFalse(report["partial"])

@@ -1,6 +1,6 @@
 import { App } from "@modelcontextprotocol/ext-apps";
 
-const app = new App({ name: "Telemetria", version: "0.2.0" });
+const app = new App({ name: "Telemetria", version: "0.3.0" });
 const el = (id) => document.getElementById(id);
 const integer = new Intl.NumberFormat("pt-BR");
 const percent = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
@@ -9,8 +9,9 @@ const turnClock = new Intl.DateTimeFormat("pt-BR", {
   day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit",
 });
 const refreshClock = new Intl.DateTimeFormat("pt-BR", { timeStyle: "medium" });
-const REFRESH_INTERVAL_MS = 6000;
+const REFRESH_INTERVAL_MS = 500;
 const TURN_PAGE_SIZE = 8;
+const MODEL_TIME_NOTE = "Estimativa até a última resposta do modelo, descontando ferramentas observadas. Pode incluir preparação, rede e espera.";
 const EFFORT_LABELS = {
   none: "desativado", minimal: "mínimo", low: "baixo", medium: "médio", high: "alto",
   xhigh: "extra alto", max: "máximo", ultra: "ultra",
@@ -29,6 +30,7 @@ let needsSelection = false;
 let hasPolledMetrics = false;
 let lastReadAt;
 let turnOffset = 0;
+let lastSnapshot;
 
 function duration(ms) {
   if (!Number.isFinite(ms)) return "—";
@@ -67,6 +69,63 @@ function track(value) {
   return root;
 }
 
+function activeTrack(start) {
+  const root = track(38);
+  root.classList.add("tracking-live");
+  if (Number.isFinite(start)) root.firstElementChild.style.animationDelay = `-${Math.max(0, Date.now() - start) % 1500}ms`;
+  return root;
+}
+
+function elapsedText(ms) {
+  if (ms < 1000) return `${integer.format(ms)} ms`;
+  const tenths = Math.floor(ms / 100) / 10;
+  const minutes = Math.floor(tenths / 60);
+  if (minutes < 60) return `${minutes ? `${minutes} min ` : ""}${percent.format(tenths % 60)} s`;
+  return duration(ms);
+}
+
+function liveTime(node, startedAt, prior = 0) {
+  const start = Date.parse(startedAt);
+  if (Number.isFinite(start)) {
+    node.dataset.liveStart = String(start);
+    node.dataset.livePrior = String(prior);
+  } else {
+    delete node.dataset.liveStart;
+    delete node.dataset.livePrior;
+  }
+}
+
+function updateElapsedTimes() {
+  const now = Date.now();
+  for (const node of document.querySelectorAll("[data-live-start]")) {
+    node.textContent = elapsedText(Number(node.dataset.livePrior) + Math.max(0, now - Number(node.dataset.liveStart)));
+  }
+}
+
+function turnDetails(turn) {
+  const list = document.createElement("dl");
+  list.className = "turn-metrics";
+  const total = turn.tokens?.total_tokens;
+  const metrics = [
+    ["Tempo total", duration(turn.durationMs)],
+    ["Tokens", Number.isFinite(total) ? integer.format(total) : "—"],
+    ["Inferência estimada", duration(turn.inferenceEstimateMs)],
+    ["Ferramentas locais", duration(turn.toolsMs)],
+  ];
+  for (const [label, value] of metrics) {
+    const cell = document.createElement("div");
+    const name = document.createElement("dt");
+    name.textContent = label;
+    const metric = document.createElement("dd");
+    metric.textContent = value;
+    if (label === "Tempo total" && turn.status === "running") liveTime(metric, turn.startedAt);
+    if (label === "Inferência estimada") cell.title = MODEL_TIME_NOTE;
+    cell.append(name, metric);
+    list.append(cell);
+  }
+  return list;
+}
+
 function renderLimits(limits) {
   const container = el("limits");
   container.replaceChildren();
@@ -92,8 +151,43 @@ function renderLimits(limits) {
       resets && `Renovação ${resets}`,
     ].filter(Boolean).join(" · ");
     row.append(head, track(sample.usedPercent), caption);
+    if (Number.isFinite(sample.accountDeltaPoints)) {
+      const delta = document.createElement("p");
+      delta.className = "caption account-delta";
+      const points = sample.accountDeltaPoints;
+      delta.textContent = `${points > 0 ? "+" : ""}${percent.format(points)} p.p. de variação observada na conta`;
+      if (sample.baselineAt) delta.title = `Desde a amostra de ${date(sample.baselineAt)}`;
+      row.append(delta);
+    }
     container.append(row);
   }
+}
+
+function renderTurn(turn, max) {
+  const item = document.createElement("li");
+  const main = document.createElement("div");
+  main.className = "turn-main";
+  main.append(span("turn-origin", turn.agent ? `Subagente · ${turn.agent}` : "Conversa principal"));
+  const stamp = turn.startedAt || turn.endedAt;
+  const status = { running: "Em andamento", interrupted: "Interrompido", failed: "Falhou" }[turn.status];
+  if (status) main.append(span("turn-state", status));
+  const detail = span("turn-meta", [date(stamp, turnClock), turn.unlinked && "Turno principal indisponível"]
+    .filter(Boolean).join(" · "));
+  detail.title = date(stamp);
+  const effort = EFFORT_LABELS[turn.reasoningEffort];
+  const config = span("turn-model",
+    `${turn.model || "Modelo indisponível"} · ${effort ? `Raciocínio ${effort}` : "Raciocínio indisponível"}`);
+  item.append(main, detail, config, turnDetails(turn));
+  if (turn.status === "running") item.append(activeTrack(Date.parse(turn.startedAt)));
+  else if (turn.durationMs != null) item.append(track(100 * turn.durationMs / max));
+  if (turn.children?.length) {
+    const nested = document.createElement("ol");
+    nested.className = "turn-children";
+    nested.setAttribute("aria-label", "Turnos de subagentes");
+    nested.append(...turn.children.map(child => renderTurn(child, max)));
+    item.append(nested);
+  }
+  return item;
 }
 
 function renderTurns(data) {
@@ -108,25 +202,7 @@ function renderTurns(data) {
   el("older-turns").disabled = turnOffset + turns.length >= total;
   setText("turn-page", `${turnOffset + 1}–${turnOffset + turns.length} de ${total}`);
   const max = Math.max(1, ...turns.map(({ durationMs }) => durationMs ?? 0));
-  for (const turn of turns) {
-    const item = document.createElement("li");
-    const main = document.createElement("div");
-    main.className = "turn-main";
-    main.append(
-      span("turn-origin", turn.agent ? `Subagente · ${turn.agent}` : "Conversa principal"),
-      span("turn-value", turn.status === "running" ? "Em andamento" : duration(turn.durationMs)),
-    );
-    const stamp = turn.startedAt || turn.endedAt;
-    const status = { interrupted: "Interrompido", failed: "Falhou" }[turn.status];
-    const detail = span("turn-meta", [date(stamp, turnClock), status].filter(Boolean).join(" · "));
-    detail.title = date(stamp);
-    const effort = EFFORT_LABELS[turn.reasoningEffort];
-    const config = span("turn-model",
-      `${turn.model || "Modelo indisponível"} · ${effort ? `Raciocínio ${effort}` : "Raciocínio indisponível"}`);
-    item.append(main, detail, config);
-    if (turn.durationMs != null) item.append(track(100 * turn.durationMs / max));
-    list.append(item);
-  }
+  list.append(...turns.map(turn => renderTurn(turn, max)));
 }
 
 function setText(id, text) {
@@ -165,6 +241,13 @@ function render(result) {
   el("metrics").hidden = false;
   lastReadAt = new Date();
   indicator("live", "Ao vivo");
+  setText("status", data.partial ? "Leitura parcial do registro" : "");
+  const signature = JSON.stringify(data);
+  if (signature === lastSnapshot) {
+    updateElapsedTimes();
+    return true;
+  }
+  lastSnapshot = signature;
   setText("subtitle", data.model || "Conversa local");
   const input = data.tokens?.input_tokens;
   const cached = data.tokens?.cached_input_tokens;
@@ -176,16 +259,19 @@ function render(result) {
   el("cache-rate").textContent = input > 0 && cached != null
     ? `${percent.format(cached / input * 100)}% da entrada veio do cache.` : "";
   el("duration").textContent = duration(data.durationMs);
-  el("commands").textContent = duration(data.commandsMs);
+  liveTime(el("duration"), data.activeStartedAt, data.durationMs ?? 0);
+  el("inference").textContent = duration(data.inferenceEstimateMs);
+  el("inference").parentElement.title = MODEL_TIME_NOTE;
+  el("commands").textContent = duration(data.toolsMs ?? data.commandsMs);
   el("first-token").textContent = duration(data.firstTokenMs);
-  el("coverage").textContent = data.finishedTurns
+  const timed = data.finishedTurns
     ? `${data.timedTurns} de ${data.finishedTurns} turnos com duração registrada.` : "Sem turnos encerrados no registro.";
+  const estimated = data.inferenceEstimatedTurns
+    ? ` Inferência estimada em ${data.inferenceEstimatedTurns} turnos. Pode incluir espera e rede.` : "";
+  setText("coverage", timed + estimated);
   renderTurns(data);
   renderLimits(data.limits);
-  const notices = [];
-  if (data.active) notices.push("Turno sem encerramento registrado");
-  if (data.partial) notices.push("Leitura parcial do registro");
-  setText("status", notices.join(" · "));
+  updateElapsedTimes();
   return true;
 }
 
@@ -195,45 +281,48 @@ function theme(context) {
   }
 }
 
-function scheduleRefresh() {
-  window.clearTimeout(timer);
-  if (ready && !document.hidden && !needsSelection) {
-    timer = window.setTimeout(refresh, REFRESH_INTERVAL_MS);
+function syncPolling() {
+  window.clearInterval(timer);
+  if (ready && !document.hidden) {
+    const tick = () => {
+      updateElapsedTimes();
+      void refresh();
+    };
+    tick();
+    timer = window.setInterval(tick, REFRESH_INTERVAL_MS);
   }
 }
 
 async function refresh() {
   if (!ready || busy || document.hidden || needsSelection) return;
   const requestedThread = selected;
+  const requestedOffset = turnOffset;
   busy = true;
   try {
     const args = requestedThread ? { threadId: requestedThread } : {};
-    if (turnOffset) args.turnOffset = turnOffset;
+    if (requestedOffset) args.turnOffset = requestedOffset;
     const result = await app.callServerTool({
       name: "telemetria",
       arguments: args,
     }, { timeout: 10000 });
     const resultThread = result?._meta?.telemetry?.threadId;
-    if (ready && (selected === requestedThread || selected === resultThread)) {
+    if (ready && turnOffset === requestedOffset && (selected === requestedThread || selected === resultThread)) {
       hasPolledMetrics = render(result) || hasPolledMetrics;
     }
   } catch {
     if (ready && selected === requestedThread) retry();
   } finally {
     busy = false;
-    scheduleRefresh();
   }
 }
 
 function visibilityChanged() {
-  window.clearTimeout(timer);
-  if (!document.hidden) void refresh();
+  syncPolling();
 }
 
 function changeTurnPage(delta) {
-  if (!ready || busy) return;
-  turnOffset += delta;
-  window.clearTimeout(timer);
+  if (!ready) return;
+  turnOffset = Math.max(0, turnOffset + delta);
   void refresh();
 }
 
@@ -252,13 +341,12 @@ el("select").addEventListener("submit", (event) => {
 app.ontoolresult = (result) => {
   if (!hasPolledMetrics) {
     render(result);
-    if (!busy) scheduleRefresh();
   }
 };
 app.onhostcontextchanged = theme;
 app.onteardown = async () => {
   ready = false;
-  window.clearTimeout(timer);
+  window.clearInterval(timer);
   document.removeEventListener("visibilitychange", visibilityChanged);
   return {};
 };
@@ -266,7 +354,7 @@ app.connect().then(() => {
   ready = true;
   theme(app.getHostContext());
   document.addEventListener("visibilitychange", visibilityChanged);
-  void refresh();
+  syncPolling();
 }).catch(() => {
   indicator("waiting", "Desconectado");
   setText("status", "Não foi possível conectar o painel ao Codex. Reabra a aba para tentar novamente.");
