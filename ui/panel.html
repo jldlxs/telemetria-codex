@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Telemetria</title>
+  <style>/* INLINE_CSS */</style>
+</head>
+<body>
+  <main>
+    <header class="top">
+      <div>
+        <div class="title-line"><span class="accent"></span><h1>Telemetria</h1></div>
+        <p id="subtitle" class="subtitle">Conversa local</p>
+      </div>
+      <button id="refresh" type="button" disabled>Atualizar</button>
+    </header>
+
+    <p id="status" role="status" aria-live="polite">Conectando à conversa…</p>
+    <form id="select" hidden>
+      <label for="thread-id">ID da conversa local</label>
+      <div class="input-row">
+        <input id="thread-id" type="text" maxlength="36" required autocapitalize="off" autocomplete="off"
+               spellcheck="false" placeholder="UUID da conversa"
+               pattern="[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}">
+        <button type="submit">Abrir</button>
+      </div>
+    </form>
+
+    <div id="metrics" hidden>
+      <section aria-labelledby="tokens-title">
+        <h2 id="tokens-title">Tokens</h2>
+        <dl class="tiles">
+          <div><dt>Entrada</dt><dd id="input">—</dd></div>
+          <div><dt>Saída</dt><dd id="output">—</dd></div>
+          <div><dt>Entrada em cache</dt><dd id="cached">—</dd></div>
+          <div><dt>Raciocínio</dt><dd id="reasoning">—</dd></div>
+        </dl>
+        <p id="cache-rate" class="caption"></p>
+      </section>
+
+      <section aria-labelledby="timing-title">
+        <h2 id="timing-title">Tempo</h2>
+        <dl class="tiles">
+          <div><dt>Turnos encerrados</dt><dd id="duration">—</dd></div>
+          <div><dt>Comandos observados</dt><dd id="commands">—</dd></div>
+          <div class="wide"><dt>Até o primeiro token <small>Última medição</small></dt><dd id="first-token">—</dd></div>
+        </dl>
+        <p id="coverage" class="caption"></p>
+        <div id="recent" hidden>
+          <h3>Turnos recentes</h3>
+          <ol id="turns"></ol>
+        </div>
+      </section>
+
+      <section aria-labelledby="limits-title">
+        <h2 id="limits-title">Limites da conta</h2>
+        <div id="limits"></div>
+        <p class="caption">Amostras registradas na conversa. O uso é compartilhado pela conta.</p>
+      </section>
+    </div>
+  </main>
+  <script>/* INLINE_SCRIPT */</script>
+</body>
+</html>

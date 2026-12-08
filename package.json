@@ -1,0 +1,14 @@
+{
+  "name": "telemetria-codex",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node ui/build.mjs",
+    "test": "/usr/bin/python3 -B -m unittest discover -s tests -v"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/ext-apps": "1.7.5",
+    "esbuild": "0.28.1"
+  }
+}

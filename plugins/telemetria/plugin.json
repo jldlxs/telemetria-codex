@@ -1,0 +1,23 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "telemetria",
+  "version": "0.1.0",
+  "description": "Painel local de uso e duração das conversas do Codex.",
+  "author": { "name": "jldlxs" },
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Telemetria",
+        "shortDescription": "Métricas locais do Codex",
+        "longDescription": "Acompanhe tokens, cache, duração dos turnos e amostras dos limites da conta em um painel da conversa do Codex.",
+        "developerName": "jldlxs",
+        "category": "Developer Tools",
+        "capabilities": [],
+        "composerIcon": "./assets/icon.png",
+        "logo": "./assets/icon.png",
+        "brandColor": "#106E63",
+        "brandColorDark": "#5CD3BC"
+      }
+    }
+  }
+}

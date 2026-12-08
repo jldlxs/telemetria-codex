@@ -1,0 +1,12 @@
+{
+  "name": "jldlxs",
+  "interface": { "displayName": "jldlxs" },
+  "plugins": [
+    {
+      "name": "telemetria",
+      "source": { "source": "local", "path": "./plugins/telemetria" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Developer Tools"
+    }
+  ]
+}

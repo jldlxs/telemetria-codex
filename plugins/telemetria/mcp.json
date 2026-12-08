@@ -1,0 +1,11 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "telemetria": {
+      "type": "stdio",
+      "command": "python3",
+      "args": ["-B", "${PLUGIN_ROOT}/server/main.py"],
+      "cwd": "${PLUGIN_ROOT}"
+    }
+  }
+}
