@@ -13,7 +13,7 @@ codex plugin add telemetria@jldlxs
 
 Abra uma conversa local no Codex Desktop. No painel direito, escolha **+ → Mais ferramentas → Plugins e MCPs → Telemetria**. Caso a extensão ainda não apareça, reinicie o aplicativo e abra a conversa novamente. Se o aplicativo não enviar o contexto da conversa, o painel aceita o UUID exato da sessão local.
 
-Ao atualizar uma instalação existente, atualize o marketplace e reabra a aba Telemetria para carregar a interface nova.
+Ao atualizar uma instalação existente, atualize o marketplace, encerre o aplicativo por completo com **⌘Q** e abra-o novamente. Isso inicia o servidor da versão nova para as conversas que já estavam abertas.
 
 ## Métricas e cobertura
 

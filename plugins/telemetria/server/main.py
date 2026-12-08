@@ -6,11 +6,13 @@ from pathlib import Path
 
 from rollout import Sessions, mapping, thread_id
 
-SERVER = {"name": "telemetria", "version": "0.1.1"}
+SERVER = {"name": "telemetria", "version": "0.1.2"}
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 URI = "ui://telemetria/painel"
 MIME = "text/html;profile=mcp-app"
 RESOURCE = {"name": "Painel Telemetria", "uri": URI, "mimeType": MIME}
+# Codex can keep this process alive after replacing the installed plugin directory.
+PANEL_HTML = Path(__file__).with_name("panel.html").read_text(encoding="utf-8")
 TOOL = {
     "name": "telemetria",
     "title": "Telemetria",
@@ -86,8 +88,7 @@ def dispatch(method, params):
     if method == "resources/read":
         if params.get("uri") != URI:
             raise RpcError(-32002, "Resource not found")
-        html = Path(__file__).with_name("panel.html").read_text(encoding="utf-8")
-        return {"contents": [{"uri": URI, "mimeType": MIME, "text": html,
+        return {"contents": [{"uri": URI, "mimeType": MIME, "text": PANEL_HTML,
                               "_meta": {"ui": {"csp": {}}}}]}
     if method == "tools/call":
         if params.get("name") != TOOL["name"]:

@@ -1,6 +1,6 @@
 import { App } from "@modelcontextprotocol/ext-apps";
 
-const app = new App({ name: "Telemetria", version: "0.1.1" });
+const app = new App({ name: "Telemetria", version: "0.1.2" });
 const el = (id) => document.getElementById(id);
 const integer = new Intl.NumberFormat("pt-BR");
 const percent = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
